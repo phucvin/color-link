@@ -34,24 +34,12 @@
   ];
   const COLOR_MAP = Object.fromEntries(COLORS.map((c) => [c.id, c]));
 
-  const BOARD_PRESETS = {
-    "7x7": { size: 7, label: "7×7 Classic", blocked: [], preplaced: [] },
-    "8x8": { size: 8, label: "8×8 Arena", blocked: [], preplaced: [] },
-    "9x9": { size: 9, label: "9×9 Finale", blocked: [], preplaced: [] },
-    cross9: {
-      size: 9,
-      label: "9×9 Cutout",
-      blocked: [
-        [0, 0], [0, 1], [1, 0], [1, 1],
-        [0, 7], [0, 8], [1, 7], [1, 8],
-        [7, 0], [7, 1], [8, 0], [8, 1],
-        [7, 7], [7, 8], [8, 7], [8, 8],
-      ],
-      preplaced: [
-        { r: 0, c: 4, color: "A", fixed: true },
-        { r: 8, c: 4, color: "A", fixed: true },
-      ],
-    },
+  const PATTERN_LABELS = {
+    open: "Open",
+    cutout: "Cutout",
+    ring: "Island",
+    random: "Random Holes",
+    custom: "Custom Holes",
   };
 
   // Persistent stats
@@ -86,7 +74,11 @@
   const state = {
     mode: "ai", // "ai" | "local" | "online"
     aiDifficulty: "medium", // "easy" | "medium" | "hard"
-    boardPreset: "7x7",
+    boardSize: 7, // 7 | 8 | 9
+    boardPattern: "open", // "open" | "cutout" | "ring" | "random" | "custom"
+    randomHoleCount: 8,
+    customHoles: [], // [[r, c], ...]
+    editingHoles: false,
     minPathLen: 6,
     matchFormat: 1, // 1 | 3
     proofTimerSeconds: 180, // 0 | 180 | 300
@@ -109,6 +101,11 @@
     pendingPlacements: [], // [{ r, c, color }]
     lastTurnPlacements: [], // [{ r, c, color }]
     lastMover: null,
+
+    // Private Draft Mode (local visualization only, never synced)
+    draftMode: false,
+    draftVisible: true,
+    draftPaths: {}, // { [colorId]: [{ r, c }, ...] }
 
     // Proof phase state
     challenger: null,
@@ -154,9 +151,18 @@
     timerBadge: $("timer-badge"),
     connBadge: $("conn-badge"),
 
+    draftBanner: $("draft-banner"),
+    btnDraftClear: $("btn-draft-clear"),
+    btnDraftDone: $("btn-draft-done"),
+    holeBanner: $("hole-banner"),
+    btnHolesClear: $("btn-holes-clear"),
+    btnHolesRandom: $("btn-holes-random"),
+    btnHolesDone: $("btn-holes-done"),
+
     proofBanner: $("proof-banner"),
     proofBannerTitle: $("proof-banner-title"),
     proofBannerSub: $("proof-banner-sub"),
+    btnProofImportDraft: $("btn-proof-import-draft"),
     btnProofClear: $("btn-proof-clear"),
     btnProofConcede: $("btn-proof-concede"),
     btnProofSubmit: $("btn-proof-submit"),
@@ -171,6 +177,8 @@
     pathSvg: $("path-svg"),
 
     btnNewGame: $("btn-new-game"),
+    btnDraftToggle: $("btn-draft-toggle"),
+    btnDraftEye: $("btn-draft-eye"),
     btnUndoPending: $("btn-undo-pending"),
     btnConfirmTurn: $("btn-confirm-turn"),
     btnCallImpossible: $("btn-call-impossible"),
@@ -204,6 +212,13 @@
     groupAiDiff: $("group-ai-diff"),
     segAi: $("seg-ai"),
     segBoard: $("seg-board"),
+    segPattern: $("seg-pattern"),
+    holeSubControls: $("hole-sub-controls"),
+    randomHoleRow: $("random-hole-row"),
+    holeCountVal: $("hole-count-val"),
+    inputHoleCount: $("input-hole-count"),
+    btnRerollHoles: $("btn-reroll-holes"),
+    btnEditHoles: $("btn-edit-holes"),
     segMinlen: $("seg-minlen"),
     segFormat: $("seg-format"),
     segProofTimer: $("seg-proof-timer"),
@@ -326,19 +341,115 @@
   }
 
   // =========================================================================
-  // Core Color Link Rules & Path Validator
+  // Core Color Link Rules, Hole Pattern Generator & Path Validator
   // =========================================================================
-  function createBoardFromPreset(presetKey) {
-    const preset = BOARD_PRESETS[presetKey] || BOARD_PRESETS["7x7"];
-    const n = preset.size;
-    const b = Array.from({ length: n }, () => Array(n).fill(null));
-    for (const [r, c] of preset.blocked) {
-      b[r][c] = { blocked: true };
+  function isPlayableConnected(size, blockedSet) {
+    let start = null;
+    let totalOpen = 0;
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (!blockedSet.has(cellKey(r, c))) {
+          totalOpen++;
+          if (!start) start = [r, c];
+        }
+      }
     }
-    for (const p of preset.preplaced) {
-      b[p.r][p.c] = { color: p.color, fixed: Boolean(p.fixed) };
+    if (!start) return false;
+    const vis = new Set([cellKey(start[0], start[1])]);
+    const q = [start];
+    let head = 0;
+    while (head < q.length) {
+      const [r, c] = q[head++];
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr;
+        const nc = c + dc;
+        if (nr < 0 || nr >= size || nc < 0 || nc >= size) continue;
+        const k = cellKey(nr, nc);
+        if (blockedSet.has(k) || vis.has(k)) continue;
+        vis.add(k);
+        q.push([nr, nc]);
+      }
     }
-    return { size: n, board: b };
+    return vis.size === totalOpen;
+  }
+
+  function generatePatternHoles(size, pattern, randomCount = 8) {
+    if (pattern === "open") return [];
+
+    if (pattern === "cutout") {
+      // 1x1 corners on 7x7, 2x2 corners on 8x8 and 9x9
+      const k = size <= 7 ? 1 : 2;
+      const holes = [];
+      for (let dr = 0; dr < k; dr++) {
+        for (let dc = 0; dc < k; dc++) {
+          holes.push([dr, dc], [dr, size - 1 - dc], [size - 1 - dr, dc], [size - 1 - dr, size - 1 - dc]);
+        }
+      }
+      return holes;
+    }
+
+    if (pattern === "ring") {
+      // Center island cutout
+      if (size % 2 === 0) {
+        const m = size / 2;
+        return [[m - 1, m - 1], [m - 1, m], [m, m - 1], [m, m]];
+      }
+      const m = Math.floor(size / 2);
+      return size >= 9
+        ? [[m, m], [m - 1, m], [m + 1, m], [m, m - 1], [m, m + 1]]
+        : [[m, m]];
+    }
+
+    if (pattern === "random") {
+      const maxHoles = Math.min(randomCount, Math.floor(size * size * 0.32));
+      const allCells = [];
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) allCells.push([r, c]);
+      }
+      for (let i = allCells.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [allCells[i], allCells[j]] = [allCells[j], allCells[i]];
+      }
+      const blockedSet = new Set();
+      const holes = [];
+      for (const [r, c] of allCells) {
+        if (holes.length >= maxHoles) break;
+        const k = cellKey(r, c);
+        blockedSet.add(k);
+        if (isPlayableConnected(size, blockedSet)) {
+          holes.push([r, c]);
+        } else {
+          blockedSet.delete(k);
+        }
+      }
+      return holes;
+    }
+
+    if (pattern === "custom") {
+      return state.customHoles.filter(([r, c]) => r >= 0 && r < size && c >= 0 && c < size);
+    }
+
+    return [];
+  }
+
+  function createBoardWithHoles(size, holes) {
+    const b = Array.from({ length: size }, () => Array(size).fill(null));
+    for (const [r, c] of holes || []) {
+      if (r >= 0 && r < size && c >= 0 && c < size) {
+        b[r][c] = { blocked: true };
+      }
+    }
+    return { size, board: b };
+  }
+
+  function extractBlockedCells(board) {
+    const out = [];
+    for (let r = 0; r < board.length; r++) {
+      for (let c = 0; c < board.length; c++) {
+        if (board[r][c] && board[r][c].blocked) out.push([r, c]);
+      }
+    }
+    return out;
   }
 
   function getColorStonesMap(board) {
@@ -854,16 +965,22 @@
     stopReplayPlayback();
   }
 
-  function startNewMatch({ skipRemoteSync = false, firstPlayer = 1 } = {}) {
+  function startNewMatch({ skipRemoteSync = false, firstPlayer = 1, remoteBlocked = null } = {}) {
     clearAllTimers();
     state.roundNumber = 1;
     state.roundFirstPlayer = firstPlayer;
     state.roundScores = { 1: 0, 2: 0 };
 
+    const holes = remoteBlocked !== null
+      ? remoteBlocked
+      : generatePatternHoles(state.boardSize, state.boardPattern, state.randomHoleCount);
+
     if (state.mode === "online" && state.onlineConnected && !skipRemoteSync) {
       sendPeer({
         type: "MATCH_START",
-        boardPreset: state.boardPreset,
+        boardSize: state.boardSize,
+        boardPattern: state.boardPattern,
+        blockedCells: holes,
         minPathLen: state.minPathLen,
         matchFormat: state.matchFormat,
         proofTimerSeconds: state.proofTimerSeconds,
@@ -873,12 +990,15 @@
       });
     }
 
-    startRound({ skipRemoteSync: true });
+    startRound({ skipRemoteSync: true, explicitHoles: holes });
   }
 
-  function startRound({ skipRemoteSync = false } = {}) {
+  function startRound({ skipRemoteSync = false, explicitHoles = null } = {}) {
     clearAllTimers();
-    const { size, board } = createBoardFromPreset(state.boardPreset);
+    const holes = explicitHoles !== null
+      ? explicitHoles
+      : generatePatternHoles(state.boardSize, state.boardPattern, state.randomHoleCount);
+    const { size, board } = createBoardWithHoles(state.boardSize, holes);
     state.size = size;
     state.board = board;
     state.currentPlayer = state.roundFirstPlayer;
@@ -889,6 +1009,9 @@
     state.pendingPlacements = [];
     state.lastTurnPlacements = [];
     state.lastMover = null;
+    state.draftMode = false;
+    state.draftPaths = {};
+    state.editingHoles = false;
     state.challenger = null;
     state.defender = null;
     state.proofPaths = {};
@@ -901,13 +1024,15 @@
     state.replayIndex = 0;
 
     pickFirstAvailableColor();
-    pushHistorySnapshot(`Round ${state.roundNumber} started (${BOARD_PRESETS[state.boardPreset].label})`);
+    const patLabel = PATTERN_LABELS[state.boardPattern] || state.boardPattern;
+    pushHistorySnapshot(`Round ${state.roundNumber} started (${size}×${size} · ${patLabel}${holes.length ? `, ${holes.length} holes` : ""})`);
 
     if (state.mode === "online" && state.onlineConnected && !skipRemoteSync) {
       sendPeer({
         type: "NEXT_ROUND",
         roundNumber: state.roundNumber,
         roundFirstPlayer: state.roundFirstPlayer,
+        blockedCells: holes,
       });
     }
 
@@ -992,10 +1117,30 @@
     renderAll();
   }
 
+  function pruneCollidingDraftPaths() {
+    for (const [cid, path] of Object.entries(state.draftPaths)) {
+      if (!path || path.length === 0) continue;
+      let broken = false;
+      for (let i = 1; i < path.length; i++) {
+        const pt = path[i];
+        const cell = state.board[pt.r]?.[pt.c];
+        if (!cell) continue;
+        // Interior stone or wrong-color endpoint breaks draft path
+        const isLast = i === path.length - 1;
+        if (cell.blocked || (!isLast && cell.color) || (isLast && cell.color && cell.color !== cid)) {
+          broken = true;
+          break;
+        }
+      }
+      if (broken) delete state.draftPaths[cid];
+    }
+  }
+
   function commitTurnPlacements(player, placements, fromRemote) {
     for (const p of placements) {
       state.board[p.r][p.c] = { color: p.color };
     }
+    pruneCollidingDraftPaths();
     state.pendingPlacements = [];
     state.lastTurnPlacements = placements.map((p) => ({ ...p }));
     state.lastMover = player;
@@ -1040,6 +1185,8 @@
     playChallengeSound();
 
     state.pendingPlacements = [];
+    state.draftMode = false;
+    state.editingHoles = false;
     state.phase = "proof";
     state.challenger = challengerPlayer;
     state.defender = state.lastMover;
@@ -1170,12 +1317,42 @@
     return { r, c };
   }
 
-  function isCellUsedByOtherPath(r, c, ignoreColor) {
-    for (const [cid, path] of Object.entries(state.proofPaths)) {
+  function isDrawingDraft() {
+    return state.phase === "placing" && state.draftMode && !state.editingHoles && !state.replayActive;
+  }
+
+  function getActivePathStore() {
+    if (isMyProofDefense()) return state.proofPaths;
+    if (isDrawingDraft()) return state.draftPaths;
+    return null;
+  }
+
+  function isCellUsedByOtherPath(r, c, ignoreColor, pathStore) {
+    for (const [cid, path] of Object.entries(pathStore || {})) {
       if (cid === ignoreColor) continue;
       if (path.some((pt) => pt.r === r && pt.c === c)) return true;
     }
     return false;
+  }
+
+  function toggleCustomHole(r, c) {
+    const cell = state.board[r][c];
+    if (cell && cell.color) {
+      toast("Cannot place a hole on a stone.", "error");
+      return;
+    }
+    if (cell && cell.blocked) {
+      state.board[r][c] = null;
+    } else {
+      if (countPlayableCells(state.board) <= Math.max(12, state.minPathLen * 2)) {
+        toast("Board needs enough playable cells to play.", "error");
+        return;
+      }
+      state.board[r][c] = { blocked: true };
+    }
+    state.customHoles = extractBlockedCells(state.board);
+    playTone(cell && cell.blocked ? 520 : 320, 0.06, "triangle", 0.07);
+    renderBoardAndPaths();
   }
 
   function handleBoardPointerDown(e) {
@@ -1183,18 +1360,24 @@
     const pt = cellFromPointerEvent(e);
     if (!pt) return;
 
-    if (state.phase === "placing") {
-      handlePlacementCellClick(pt.r, pt.c);
+    if (state.editingHoles && state.phase === "placing" && state.turnNumber === 1) {
+      toggleCustomHole(pt.r, pt.c);
       return;
     }
 
-    if (!isMyProofDefense()) return;
+    const pathStore = getActivePathStore();
+    if (!pathStore) {
+      if (state.phase === "placing") {
+        handlePlacementCellClick(pt.r, pt.c);
+      }
+      return;
+    }
 
     const cell = state.board[pt.r][pt.c];
     // 1. Clicked a stone of color C -> start fresh path from that stone
     if (cell && cell.color) {
       state.drawingColor = cell.color;
-      state.proofPaths[cell.color] = [{ r: pt.r, c: pt.c }];
+      pathStore[cell.color] = [{ r: pt.r, c: pt.c }];
       state.isPointerDown = true;
       playTone(500, 0.05, "sine", 0.06);
       renderBoardAndPaths();
@@ -1203,7 +1386,7 @@
     }
 
     // 2. Clicked the tail of an existing path -> resume dragging from that tail
-    for (const [cid, path] of Object.entries(state.proofPaths)) {
+    for (const [cid, path] of Object.entries(pathStore)) {
       if (path.length > 0) {
         const tail = path[path.length - 1];
         if (tail.r === pt.r && tail.c === pt.c) {
@@ -1217,12 +1400,13 @@
   }
 
   function handleBoardPointerMove(e) {
-    if (!state.isPointerDown || !state.drawingColor || !isMyProofDefense()) return;
+    const pathStore = getActivePathStore();
+    if (!state.isPointerDown || !state.drawingColor || !pathStore) return;
     const pt = cellFromPointerEvent(e);
     if (!pt) return;
 
     const cid = state.drawingColor;
-    const path = state.proofPaths[cid];
+    const path = pathStore[cid];
     if (!path || path.length === 0) return;
 
     const last = path[path.length - 1];
@@ -1248,7 +1432,7 @@
     // Prevent hitting blocked cell or other color's path
     const cell = state.board[pt.r][pt.c];
     if (cell && cell.blocked) return;
-    if (isCellUsedByOtherPath(pt.r, pt.c, cid)) return;
+    if (isCellUsedByOtherPath(pt.r, pt.c, cid, pathStore)) return;
 
     // If cell has a stone, it MUST be the matching partner stone of `cid`
     if (cell && cell.color) {
@@ -1282,6 +1466,7 @@
     syncProofPathsIfOnline();
     renderBoardAndPaths();
     renderProofChecklist();
+    renderStageActions();
   }
 
   function syncProofPathsIfOnline() {
@@ -1551,25 +1736,34 @@
         break;
 
       case "MATCH_START":
-        state.boardPreset = BOARD_PRESETS[msg.boardPreset] ? msg.boardPreset : "7x7";
+        state.boardSize = Number(msg.boardSize) || 7;
+        state.boardPattern = PATTERN_LABELS[msg.boardPattern] ? msg.boardPattern : "open";
         state.minPathLen = Number(msg.minPathLen) || 6;
         state.matchFormat = Number(msg.matchFormat) || 1;
         state.proofTimerSeconds = Number(msg.proofTimerSeconds) || 0;
-        syncSegmentedUI(dom.segBoard, state.boardPreset);
+        syncSegmentedUI(dom.segBoard, String(state.boardSize));
+        syncSegmentedUI(dom.segPattern, state.boardPattern);
         syncSegmentedUI(dom.segMinlen, String(state.minPathLen));
         syncSegmentedUI(dom.segFormat, String(state.matchFormat));
         syncSegmentedUI(dom.segProofTimer, String(state.proofTimerSeconds));
         if (msg.hostName) state.onlineNames[1] = msg.hostName;
         if (msg.guestName) state.onlineNames[2] = msg.guestName;
         setConnBadge("connected", `P2P · ${state.onlineNames[1].replace(" (Red)", "")}`);
-        startNewMatch({ skipRemoteSync: true, firstPlayer: msg.firstPlayer || 1 });
+        startNewMatch({
+          skipRemoteSync: true,
+          firstPlayer: msg.firstPlayer || 1,
+          remoteBlocked: Array.isArray(msg.blockedCells) ? msg.blockedCells : [],
+        });
         toast("Online Color Link match started!", "info");
         break;
 
       case "NEXT_ROUND":
         state.roundNumber = Number(msg.roundNumber) || state.roundNumber + 1;
         state.roundFirstPlayer = Number(msg.roundFirstPlayer) || (3 - state.roundFirstPlayer);
-        startRound({ skipRemoteSync: true });
+        startRound({
+          skipRemoteSync: true,
+          explicitHoles: Array.isArray(msg.blockedCells) ? msg.blockedCells : [],
+        });
         toast(`Round ${state.roundNumber} started!`, "info");
         break;
 
@@ -1686,6 +1880,10 @@
   }
 
   function renderProofBanner() {
+    // Draft & Hole Editor banners
+    dom.draftBanner.classList.toggle("hidden", !isDrawingDraft());
+    dom.holeBanner.classList.toggle("hidden", !state.editingHoles || state.phase !== "placing");
+
     const show = state.phase === "proof" && !state.replayActive;
     dom.proofBanner.classList.toggle("hidden", !show);
     if (!show) return;
@@ -1695,16 +1893,18 @@
       ? `⚡ IMPOSSIBLE! — ${playerName(state.defender)}, Prove Your Board`
       : `⚡ IMPOSSIBLE! — Watching ${playerName(state.defender)} Prove…`;
     dom.proofBannerSub.textContent = canEdit
-      ? `Drag from each stone to draw non-crossing paths (≥ ${state.minPathLen} cells). For unpaired stones, drag to an empty cell as a phantom partner. Right-click a color in the checklist to clear.`
+      ? `Drag from each stone to draw non-crossing paths (≥ ${state.minPathLen} cells). For unpaired stones, drag to an empty cell as a phantom partner. Right-click a stone to clear.`
       : `Wait while ${playerName(state.defender)} attempts to draw a valid non-crossing solution.`;
 
+    const hasDraft = Object.keys(state.draftPaths).length > 0;
+    dom.btnProofImportDraft.classList.toggle("hidden", !canEdit || !hasDraft);
     dom.btnProofClear.classList.toggle("hidden", !canEdit);
     dom.btnProofConcede.classList.toggle("hidden", !canEdit);
     dom.btnProofSubmit.classList.toggle("hidden", !canEdit);
   }
 
   function renderPalette() {
-    const show = state.phase === "placing" && !state.replayActive;
+    const show = state.phase === "placing" && !state.replayActive && !state.draftMode && !state.editingHoles;
     dom.paletteBar.classList.toggle("hidden", !show);
     if (!show) return;
 
@@ -1744,7 +1944,9 @@
   function renderBoardAndPaths() {
     const snap = getDisplaySnapshot();
     const board = snap.board;
-    const paths = snap.paths;
+    const isShowingDraftOverlay =
+      !state.replayActive && state.phase === "placing" && (state.draftMode || state.draftVisible);
+    const activePaths = isShowingDraftOverlay ? state.draftPaths : snap.paths;
     const n = board.length;
 
     dom.boardGrid.style.gridTemplateColumns = `repeat(${n}, 1fr)`;
@@ -1757,10 +1959,10 @@
     }
     const lastSet = new Set((snap.lastTurnPlacements || []).map((p) => cellKey(p.r, p.c)));
 
-    // Find phantom partner stones (tail of unpaired color's path during proof)
+    // Find phantom partner stones (tail of unpaired color's path during proof or draft)
     const stoneMap = getColorStonesMap(board);
     const phantomMap = new Map();
-    for (const [cid, path] of Object.entries(paths || {})) {
+    for (const [cid, path] of Object.entries(activePaths || {})) {
       if ((stoneMap[cid]?.length || 0) === 1 && path.length >= 2) {
         const tail = path[path.length - 1];
         if (!board[tail.r][tail.c]) {
@@ -1776,9 +1978,9 @@
         const key = cellKey(r, c);
 
         if (cell && cell.blocked) {
-          cellEl.className = "cell blocked";
+          cellEl.className = `cell blocked ${state.editingHoles ? "hole-editable" : ""}`;
         } else {
-          cellEl.className = `cell ${(r + c) % 2 === 0 ? "light-sq" : "dark-sq"}`;
+          cellEl.className = `cell ${(r + c) % 2 === 0 ? "light-sq" : "dark-sq"} ${state.editingHoles ? "hole-editable" : ""}`;
           if (lastSet.has(key)) cellEl.classList.add("last-placed");
           if (pendingMap.has(key)) cellEl.classList.add("pending-placed");
 
@@ -1808,11 +2010,11 @@
       }
     }
 
-    // Render SVG Glowing Paths
+    // Render SVG Glowing Paths (dashed when visualizing draft links, solid for official Proof)
     dom.pathSvg.setAttribute("viewBox", `0 0 ${n * 100} ${n * 100}`);
     dom.pathSvg.innerHTML = "";
 
-    for (const [cid, path] of Object.entries(paths || {})) {
+    for (const [cid, path] of Object.entries(activePaths || {})) {
       if (!path || path.length < 2) continue;
       const colorHex = COLOR_MAP[cid]?.hex || "#fff";
       const pts = path.map((pt) => `${pt.c * 100 + 50},${pt.r * 100 + 50}`).join(" ");
@@ -1821,39 +2023,49 @@
       glow.setAttribute("points", pts);
       glow.setAttribute("fill", "none");
       glow.setAttribute("stroke", colorHex);
-      glow.setAttribute("stroke-width", "32");
+      glow.setAttribute("stroke-width", isShowingDraftOverlay ? "24" : "32");
       glow.setAttribute("stroke-linecap", "round");
       glow.setAttribute("stroke-linejoin", "round");
-      glow.setAttribute("opacity", "0.26");
+      glow.setAttribute("opacity", isShowingDraftOverlay ? (state.draftMode ? "0.22" : "0.14") : "0.26");
       dom.pathSvg.appendChild(glow);
 
       const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
       line.setAttribute("points", pts);
       line.setAttribute("fill", "none");
       line.setAttribute("stroke", colorHex);
-      line.setAttribute("stroke-width", "16");
+      line.setAttribute("stroke-width", isShowingDraftOverlay ? "13" : "16");
       line.setAttribute("stroke-linecap", "round");
       line.setAttribute("stroke-linejoin", "round");
-      line.setAttribute("opacity", "0.92");
+      if (isShowingDraftOverlay) {
+        line.setAttribute("stroke-dasharray", "24 18");
+        line.setAttribute("opacity", state.draftMode ? "0.86" : "0.52");
+      } else {
+        line.setAttribute("opacity", "0.92");
+      }
       dom.pathSvg.appendChild(line);
     }
   }
 
   function renderProofChecklist() {
-    const show = state.phase === "proof" || Object.keys(state.proofPaths).length > 0;
+    const draftCheck = isDrawingDraft();
+    const show = draftCheck || state.phase === "proof" || Object.keys(state.proofPaths).length > 0;
     dom.proofChecklistPanel.classList.toggle("hidden", !show);
     if (!show) return;
 
     const snap = getDisplaySnapshot();
-    const check = validateAllPaths(snap.board, snap.paths, state.minPathLen);
-    dom.proofProgressTag.textContent = `${check.validCount} / ${check.totalColors} valid`;
+    const targetPaths = draftCheck ? state.draftPaths : snap.paths;
+    const check = validateAllPaths(snap.board, targetPaths, state.minPathLen);
+    dom.proofProgressTag.textContent = draftCheck
+      ? `Draft: ${check.validCount} / ${check.totalColors} valid`
+      : `${check.validCount} / ${check.totalColors} valid`;
     dom.btnProofSubmit.disabled = !check.allValid || !isMyProofDefense();
 
     dom.proofList.innerHTML = "";
     for (const [cid, info] of Object.entries(check.details)) {
       const row = document.createElement("div");
       row.className = `proof-item ${info.ok ? "valid" : info.length > 0 ? "invalid" : ""}`;
-      row.title = isMyProofDefense() ? "Click to clear this color's path" : "";
+      const canClear = draftCheck || isMyProofDefense();
+      row.title = canClear ? "Click to clear this color's path" : "";
       row.innerHTML = `
         <div class="proof-item-left">
           <span class="proof-swatch" style="background:${COLOR_MAP[cid].hex}">${cid}</span>
@@ -1864,11 +2076,12 @@
         </span>
       `;
       row.addEventListener("click", () => {
-        if (!isMyProofDefense()) return;
-        delete state.proofPaths[cid];
-        syncProofPathsIfOnline();
+        if (!canClear) return;
+        delete targetPaths[cid];
+        if (!draftCheck) syncProofPathsIfOnline();
         renderBoardAndPaths();
         renderProofChecklist();
+        renderStageActions();
       });
       dom.proofList.appendChild(row);
     }
@@ -1894,18 +2107,37 @@
   }
 
   function renderStageActions() {
-    const myTurn = isMyPlacementTurn();
+    const myTurn = isMyPlacementTurn() && !state.draftMode && !state.editingHoles;
     const need = getRequiredPlacementsThisTurn();
     const hasPending = state.pendingPlacements.length > 0;
 
+    // Draft Mode buttons (available anytime during placing phase once >=1 stone exists)
+    const canDraft = state.phase === "placing" && !state.replayActive && !state.editingHoles;
+    const hasDraftPaths = Object.keys(state.draftPaths).length > 0;
+    dom.btnDraftToggle.classList.toggle("hidden", !canDraft);
+    dom.btnDraftToggle.classList.toggle("btn-draft-active", state.draftMode);
+    dom.btnDraftToggle.textContent = state.draftMode ? "✏️ Drafting…" : "✏️ Draft";
+
+    dom.btnDraftEye.classList.toggle("hidden", !canDraft || state.draftMode || !hasDraftPaths);
+    dom.btnDraftEye.textContent = state.draftVisible ? "👁 Hide Draft" : "👁 Show Draft";
+
+    // Hole pattern sub-controls
+    const isRandom = state.boardPattern === "random";
+    const isCustom = state.boardPattern === "custom";
+    dom.holeSubControls.classList.toggle("hidden", !isRandom && !isCustom);
+    dom.randomHoleRow.classList.toggle("hidden", !isRandom);
+    dom.holeCountVal.textContent = String(state.randomHoleCount);
+    dom.btnEditHoles.classList.toggle("hidden", !isCustom);
+    dom.btnEditHoles.disabled = state.phase !== "placing" || state.turnNumber !== 1;
+
     dom.btnUndoPending.disabled = !myTurn || !hasPending;
-    dom.btnConfirmTurn.classList.toggle("hidden", state.phase !== "placing" || state.replayActive);
+    dom.btnConfirmTurn.classList.toggle("hidden", state.phase !== "placing" || state.replayActive || state.draftMode || state.editingHoles);
     dom.btnConfirmTurn.disabled = !myTurn || state.pendingPlacements.length !== need || need === 0;
 
     const canCallImp =
       myTurn && state.turnNumber >= 2 && Boolean(state.lastMover) && !hasPending;
     dom.btnCallImpossible.disabled = !canCallImp;
-    dom.btnCallImpossible.classList.toggle("hidden", state.phase !== "placing" || state.replayActive);
+    dom.btnCallImpossible.classList.toggle("hidden", state.phase !== "placing" || state.replayActive || state.editingHoles);
 
     const canNextRound =
       state.phase === "round_over" && (state.mode !== "online" || state.onlineRole === "host");
@@ -1993,16 +2225,86 @@
     window.addEventListener("pointermove", handleBoardPointerMove);
     window.addEventListener("pointerup", handleBoardPointerUp);
     dom.boardCanvasWrap.addEventListener("contextmenu", (e) => {
-      if (!isMyProofDefense()) return;
+      const pathStore = getActivePathStore();
+      if (!pathStore) return;
       e.preventDefault();
       const pt = cellFromPointerEvent(e);
       if (!pt) return;
       const cell = state.board[pt.r][pt.c];
       if (cell && cell.color) {
-        delete state.proofPaths[cell.color];
-        syncProofPathsIfOnline();
+        delete pathStore[cell.color];
+        if (isMyProofDefense()) syncProofPathsIfOnline();
         renderBoardAndPaths();
         renderProofChecklist();
+        renderStageActions();
+      }
+    });
+
+    // Draft Mode controls
+    dom.btnDraftToggle.addEventListener("click", () => {
+      if (state.phase !== "placing" || state.editingHoles) return;
+      state.draftMode = !state.draftMode;
+      if (state.draftMode) state.draftVisible = true;
+      renderAll();
+    });
+
+    dom.btnDraftDone.addEventListener("click", () => {
+      state.draftMode = false;
+      renderAll();
+    });
+
+    dom.btnDraftClear.addEventListener("click", () => {
+      state.draftPaths = {};
+      renderAll();
+    });
+
+    dom.btnDraftEye.addEventListener("click", () => {
+      state.draftVisible = !state.draftVisible;
+      renderAll();
+    });
+
+    dom.btnProofImportDraft.addEventListener("click", () => {
+      if (!isMyProofDefense()) return;
+      pruneCollidingDraftPaths();
+      state.proofPaths = clonePaths(state.draftPaths);
+      syncProofPathsIfOnline();
+      toast("Imported your private draft links into Proof!", "success");
+      renderBoardAndPaths();
+      renderProofChecklist();
+    });
+
+    // Custom Hole Editor controls
+    dom.btnEditHoles.addEventListener("click", () => {
+      if (state.phase !== "placing" || state.turnNumber !== 1) return;
+      state.draftMode = false;
+      state.editingHoles = true;
+      renderAll();
+    });
+
+    dom.btnHolesClear.addEventListener("click", () => {
+      state.customHoles = [];
+      for (let r = 0; r < state.size; r++) {
+        for (let c = 0; c < state.size; c++) {
+          if (state.board[r][c]?.blocked) state.board[r][c] = null;
+        }
+      }
+      renderBoardAndPaths();
+    });
+
+    dom.btnHolesRandom.addEventListener("click", () => {
+      const holes = generatePatternHoles(state.size, "random", state.randomHoleCount);
+      state.customHoles = holes;
+      const { board } = createBoardWithHoles(state.size, holes);
+      state.board = board;
+      renderBoardAndPaths();
+    });
+
+    dom.btnHolesDone.addEventListener("click", () => {
+      state.editingHoles = false;
+      if (state.mode === "online" && state.onlineConnected && state.onlineRole === "host") {
+        startNewMatch({ remoteBlocked: state.customHoles });
+      } else {
+        renderAll();
       }
     });
 
@@ -2089,9 +2391,41 @@
     dom.segBoard.addEventListener("click", (e) => {
       const btn = e.target.closest(".seg-btn");
       if (!btn) return;
-      state.boardPreset = btn.dataset.val;
-      syncSegmentedUI(dom.segBoard, state.boardPreset);
+      state.boardSize = Number(btn.dataset.val) || 7;
+      state.customHoles = [];
+      syncSegmentedUI(dom.segBoard, String(state.boardSize));
       if (state.mode !== "online" || state.onlineRole === "host") startNewMatch();
+    });
+
+    dom.segPattern.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      state.boardPattern = btn.dataset.val;
+      syncSegmentedUI(dom.segPattern, state.boardPattern);
+      if (state.mode !== "online" || state.onlineRole === "host") {
+        startNewMatch();
+        if (state.boardPattern === "custom") {
+          state.editingHoles = true;
+          renderAll();
+        }
+      }
+    });
+
+    dom.inputHoleCount.addEventListener("input", (e) => {
+      state.randomHoleCount = Number(e.target.value) || 8;
+      dom.holeCountVal.textContent = String(state.randomHoleCount);
+    });
+
+    dom.inputHoleCount.addEventListener("change", () => {
+      if (state.boardPattern === "random" && (state.mode !== "online" || state.onlineRole === "host")) {
+        startNewMatch();
+      }
+    });
+
+    dom.btnRerollHoles.addEventListener("click", () => {
+      if (state.mode !== "online" || state.onlineRole === "host") {
+        startNewMatch();
+      }
     });
 
     dom.segMinlen.addEventListener("click", (e) => {

@@ -58,6 +58,35 @@
           </div>
         </div>
 
+        <!-- Draft Mode Banner (Private Link Sketchpad) -->
+        <div class="draft-banner hidden" id="draft-banner">
+          <div class="draft-banner-info">
+            <div class="draft-banner-title">✏️ Draft Mode (Private Visualization)</div>
+            <div class="draft-banner-sub">
+              Drag from any stone to sketch hypothetical links (dashed). Only visible to you — toggle off to place stones. Right-click a stone to clear its draft.
+            </div>
+          </div>
+          <div class="draft-banner-actions">
+            <button class="btn btn-ghost btn-xs" id="btn-draft-clear">Clear Draft</button>
+            <button class="btn btn-gold btn-xs" id="btn-draft-done">Done Drafting</button>
+          </div>
+        </div>
+
+        <!-- Custom Hole Editor Banner -->
+        <div class="draft-banner hole-banner hidden" id="hole-banner">
+          <div class="draft-banner-info">
+            <div class="draft-banner-title">🕳️ Custom Hole Editor</div>
+            <div class="draft-banner-sub">
+              Click any empty cell to toggle a hole (blocked cell). When finished, click Done to start placing stones.
+            </div>
+          </div>
+          <div class="draft-banner-actions">
+            <button class="btn btn-ghost btn-xs" id="btn-holes-clear">Clear Holes</button>
+            <button class="btn btn-ghost btn-xs" id="btn-holes-random">🎲 Random</button>
+            <button class="btn btn-gold btn-xs" id="btn-holes-done">Done Editing</button>
+          </div>
+        </div>
+
         <!-- Proof Banner (Shown during Impossible! Challenge) -->
         <div class="proof-banner hidden" id="proof-banner">
           <div class="proof-banner-info">
@@ -67,6 +96,7 @@
             </div>
           </div>
           <div class="proof-banner-actions">
+            <button class="btn btn-ghost btn-sm hidden" id="btn-proof-import-draft" title="Copy your private draft links into Proof">Import Draft</button>
             <button class="btn btn-ghost btn-sm" id="btn-proof-clear">Clear Paths</button>
             <button class="btn btn-danger btn-sm" id="btn-proof-concede">Concede</button>
             <button class="btn btn-gold btn-sm" id="btn-proof-submit" disabled>Submit Proof</button>
@@ -96,6 +126,8 @@
         <div class="stage-actions">
           <div class="action-group">
             <button class="btn btn-gold" id="btn-new-game">New Match</button>
+            <button class="btn btn-ghost" id="btn-draft-toggle" title="Sketch private dashed links to visualize paths before placing">✏️ Draft</button>
+            <button class="btn btn-ghost hidden" id="btn-draft-eye" title="Show/hide your draft links while placing">👁 Draft</button>
             <button class="btn btn-ghost" id="btn-undo-pending" disabled>↩ Cancel Turn</button>
             <button class="btn btn-gold hidden" id="btn-confirm-turn" disabled>Confirm Placement</button>
           </div>
@@ -186,12 +218,30 @@
           </div>
 
           <div class="control-group">
-            <label class="control-label">Board Preset</label>
+            <label class="control-label">Board Size</label>
             <div class="segmented" id="seg-board">
-              <button class="seg-btn active" data-val="7x7">7×7</button>
-              <button class="seg-btn" data-val="8x8">8×8</button>
-              <button class="seg-btn" data-val="9x9">9×9</button>
-              <button class="seg-btn" data-val="cross9">9×9 Cut</button>
+              <button class="seg-btn active" data-val="7">7×7</button>
+              <button class="seg-btn" data-val="8">8×8</button>
+              <button class="seg-btn" data-val="9">9×9</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Board Pattern / Holes</label>
+            <div class="segmented" id="seg-pattern">
+              <button class="seg-btn active" data-val="open">Open</button>
+              <button class="seg-btn" data-val="cutout">Cutout</button>
+              <button class="seg-btn" data-val="ring">Island</button>
+              <button class="seg-btn" data-val="random">Random</button>
+              <button class="seg-btn" data-val="custom">Custom</button>
+            </div>
+            <div class="hole-sub-controls hidden" id="hole-sub-controls">
+              <div class="hole-slider-row" id="random-hole-row">
+                <span>Holes: <strong id="hole-count-val">8</strong></span>
+                <input type="range" id="input-hole-count" min="2" max="20" value="8" />
+                <button class="btn btn-ghost btn-xs" id="btn-reroll-holes" title="Generate new random hole layout">🎲 Reroll</button>
+              </div>
+              <button class="btn btn-ghost btn-xs btn-block hidden" id="btn-edit-holes">🕳️ Edit Holes on Board</button>
             </div>
           </div>
 
