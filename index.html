@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Color Link — The Devil's Plan</title>
+  <meta name="description" content="Color Link from The Devil's Plan (Season 3 Finale Round 2) — Non-crossing 6-cell path placement & Impossible challenge duel. Play vs AI, 2P Local, or Online via Puter.js Peer." />
+  <script src="https://js.puter.com/v2/"></script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark">DP</div>
+        <div>
+          <div class="brand-title">Color Link</div>
+          <div class="brand-sub">The Devil's Plan · Season 3 Finale Round 2 &amp; Puter.js P2P</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="pieces-pill" id="pieces-pill" title="Devil's Plan Pieces (Match Win: +10 Pieces)">
+          <span class="piece-icon">◆</span>
+          <span id="pieces-count">10</span>
+          <span class="piece-label">Pieces</span>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-auth" title="Sign in with Puter for Online P2P">
+          Sign in with Puter
+        </button>
+        <button class="btn btn-ghost btn-sm" id="btn-sound" title="Toggle Sound Effects" aria-label="Toggle Sound">
+          🔊 Sound
+        </button>
+        <button class="btn btn-ghost btn-sm" id="btn-rules">
+          📜 Rules
+        </button>
+        <a class="btn btn-ghost btn-sm" href="https://devil-plan-games-01.puter.site/" target="_blank" rel="noopener">
+          ↗ Archive
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="game-layout">
+      <!-- Left / Center: Board Stage -->
+      <section class="board-stage">
+        <div class="status-bar" id="status-bar">
+          <div class="turn-indicator">
+            <span class="turn-dot p1" id="turn-dot"></span>
+            <span class="status-text" id="status-text">Red's Turn — Place 1 opening piece</span>
+          </div>
+          <div class="status-meta">
+            <span class="meta-badge round-badge" id="round-badge">Round 1 · Single</span>
+            <span class="meta-badge" id="turn-counter">Turn 1</span>
+            <span class="meta-badge" id="rule-badge">Min 6 cells</span>
+            <span class="meta-badge timer-badge hidden" id="timer-badge">05:00</span>
+            <span class="meta-badge conn-badge hidden" id="conn-badge">P2P Offline</span>
+          </div>
+        </div>
+
+        <!-- Proof Banner (Shown during Impossible! Challenge) -->
+        <div class="proof-banner hidden" id="proof-banner">
+          <div class="proof-banner-info">
+            <div class="proof-banner-title" id="proof-banner-title">⚡ IMPOSSIBLE! Proof Challenge</div>
+            <div class="proof-banner-sub" id="proof-banner-sub">
+              Drag from each stone to draw non-crossing paths (≥ 6 cells). For unpaired stones, drag to any empty cell to place a phantom partner.
+            </div>
+          </div>
+          <div class="proof-banner-actions">
+            <button class="btn btn-ghost btn-sm" id="btn-proof-clear">Clear Paths</button>
+            <button class="btn btn-danger btn-sm" id="btn-proof-concede">Concede</button>
+            <button class="btn btn-gold btn-sm" id="btn-proof-submit" disabled>Submit Proof</button>
+          </div>
+        </div>
+
+        <!-- Color Palette Bar (Placement Phase) -->
+        <div class="palette-bar" id="palette-bar">
+          <div class="palette-header">
+            <span class="palette-title" id="palette-title">Select a color to place (1 piece on Turn 1)</span>
+            <span class="palette-meta" id="palette-meta">0 / 28 placed</span>
+          </div>
+          <div class="palette-grid" id="palette-grid"></div>
+        </div>
+
+        <!-- Board Frame -->
+        <div class="board-frame" id="board-frame">
+          <div class="board-shell" id="board-shell">
+            <div class="board-canvas-wrap" id="board-canvas-wrap">
+              <div class="board-grid" id="board-grid" role="grid" aria-label="Color Link board"></div>
+              <svg class="path-svg" id="path-svg" aria-hidden="true"></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Bar -->
+        <div class="stage-actions">
+          <div class="action-group">
+            <button class="btn btn-gold" id="btn-new-game">New Match</button>
+            <button class="btn btn-ghost" id="btn-undo-pending" disabled>↩ Cancel Turn</button>
+            <button class="btn btn-gold hidden" id="btn-confirm-turn" disabled>Confirm Placement</button>
+          </div>
+          <div class="action-group">
+            <button class="btn btn-danger" id="btn-call-impossible" disabled title="Challenge opponent's last placement — they must prove a valid non-crossing solution!">
+              ⚡ Call "Impossible!"
+            </button>
+            <button class="btn btn-ghost hidden" id="btn-next-round">Next Round →</button>
+            <button class="btn btn-ghost hidden" id="btn-rematch">Rematch</button>
+          </div>
+        </div>
+
+        <!-- Post-Game Replay Bar -->
+        <div class="replay-bar hidden" id="replay-bar">
+          <div class="replay-header">
+            <span class="replay-title">Match Replay</span>
+            <span class="replay-step" id="replay-step">Step 0 / 0</span>
+          </div>
+          <div class="replay-controls">
+            <button class="btn btn-ghost btn-xs" id="btn-rep-start">⏮</button>
+            <button class="btn btn-ghost btn-xs" id="btn-rep-prev">◀</button>
+            <button class="btn btn-gold btn-xs" id="btn-rep-play">▶ Play</button>
+            <button class="btn btn-ghost btn-xs" id="btn-rep-next">▶</button>
+            <button class="btn btn-ghost btn-xs" id="btn-rep-end">⏭</button>
+            <input type="range" id="replay-slider" min="0" max="0" value="0" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Sidebar -->
+      <aside class="sidebar">
+        <!-- Scoreboard -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Scoreboard</span>
+            <span class="panel-tag" id="series-tag">Single Round</span>
+          </div>
+          <div class="score-grid">
+            <div class="score-box p1-box">
+              <div class="score-label" id="score-p1-label">Red (P1)</div>
+              <div class="score-val" id="score-p1-val">0</div>
+              <div class="score-sub" id="score-p1-sub">First Player</div>
+            </div>
+            <div class="score-vs">VS</div>
+            <div class="score-box p2-box">
+              <div class="score-label" id="score-p2-label">Blue (P2)</div>
+              <div class="score-val" id="score-p2-val">0</div>
+              <div class="score-sub" id="score-p2-sub">Second Player</div>
+            </div>
+          </div>
+          <div class="round-pips hidden" id="round-pips">
+            <span>Series:</span>
+            <span id="series-score-text">Red 0 – 0 Blue (First to 2)</span>
+          </div>
+        </div>
+
+        <!-- Proof Checklist (Visible in Proof Phase or after Proof) -->
+        <div class="panel hidden" id="proof-checklist-panel">
+          <div class="panel-header">
+            <span class="panel-title">Proof Verification</span>
+            <span class="panel-tag" id="proof-progress-tag">0 / 0 valid</span>
+          </div>
+          <div class="proof-list" id="proof-list"></div>
+        </div>
+
+        <!-- Match Setup -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Match Setup</span>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Mode</label>
+            <div class="segmented" id="seg-mode">
+              <button class="seg-btn active" data-val="ai">1P vs AI</button>
+              <button class="seg-btn" data-val="local">2P Local</button>
+              <button class="seg-btn" data-val="online">Online P2P</button>
+            </div>
+          </div>
+
+          <div class="control-group" id="group-ai-diff">
+            <label class="control-label">AI Strength</label>
+            <div class="segmented" id="seg-ai">
+              <button class="seg-btn" data-val="easy">Challenger</button>
+              <button class="seg-btn active" data-val="medium">Strategist</button>
+              <button class="seg-btn" data-val="hard">The Devil</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Board Preset</label>
+            <div class="segmented" id="seg-board">
+              <button class="seg-btn active" data-val="7x7">7×7</button>
+              <button class="seg-btn" data-val="8x8">8×8</button>
+              <button class="seg-btn" data-val="9x9">9×9</button>
+              <button class="seg-btn" data-val="cross9">9×9 Cut</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Min Path Length (Cells)</label>
+            <div class="segmented" id="seg-minlen">
+              <button class="seg-btn" data-val="4">4</button>
+              <button class="seg-btn" data-val="5">5</button>
+              <button class="seg-btn active" data-val="6">6 (Official)</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Match Format</label>
+            <div class="segmented" id="seg-format">
+              <button class="seg-btn active" data-val="1">Single</button>
+              <button class="seg-btn" data-val="3">Best of 3</button>
+            </div>
+          </div>
+
+          <div class="control-group">
+            <label class="control-label">Proof Timer</label>
+            <div class="segmented" id="seg-proof-timer">
+              <button class="seg-btn" data-val="0">Off</button>
+              <button class="seg-btn active" data-val="180">3 min</button>
+              <button class="seg-btn" data-val="300">5 min</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Online P2P Panel (Puter.js Peer) -->
+        <div class="panel hidden" id="p2p-panel">
+          <div class="panel-header">
+            <span class="panel-title">Online P2P · Puter.js</span>
+          </div>
+
+          <div id="p2p-idle-view">
+            <p class="p2p-hint">
+              Play directly peer-to-peer over WebRTC with zero backend. Both placement moves and live Proof paths sync in real time.
+            </p>
+            <button class="btn btn-gold btn-block" id="btn-p2p-host">Create P2P Room (Host as Red)</button>
+            <div class="p2p-divider"><span>or join a room</span></div>
+            <div class="p2p-join-row">
+              <input type="text" id="input-invite-code" class="text-input" placeholder="Paste invite code…" />
+              <button class="btn btn-ghost" id="btn-p2p-join">Join</button>
+            </div>
+          </div>
+
+          <div id="p2p-active-view" class="hidden">
+            <div class="invite-box" id="invite-box">
+              <div class="invite-label">Invite Code</div>
+              <div class="invite-code-row">
+                <code id="invite-code-display">---</code>
+                <button class="btn btn-ghost btn-xs" id="btn-copy-code">Copy</button>
+                <button class="btn btn-ghost btn-xs" id="btn-copy-link">Link</button>
+              </div>
+            </div>
+            <div class="p2p-status-row">
+              <span id="p2p-role-label">Host (Red)</span>
+              <button class="btn btn-ghost btn-xs" id="btn-p2p-leave">Leave</button>
+            </div>
+
+            <div class="chat-box">
+              <div class="chat-messages" id="chat-messages">
+                <div class="chat-empty">Live P2P chat ready.</div>
+              </div>
+              <form class="chat-form" id="chat-form">
+                <input type="text" id="chat-input" class="text-input" placeholder="Message opponent…" maxlength="160" />
+                <button type="submit" class="btn btn-ghost btn-xs">Send</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Move Log -->
+        <div class="panel">
+          <div class="panel-header">
+            <span class="panel-title">Move Log</span>
+            <span class="panel-tag" id="log-count">0 turns</span>
+          </div>
+          <div class="move-log" id="move-log">
+            <div class="log-empty">Place the opening stone to begin.</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- Rules Modal -->
+  <div class="modal-backdrop hidden" id="rules-modal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Color Link — Official Rules</h2>
+        <button class="btn btn-ghost btn-xs" id="btn-close-rules">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">
+          Featured as Round 2 of the Final Match in <strong>The Devil's Plan: Dead Again</strong> (Season 3). A spatial duel of non-crossing paths and bluffing.
+        </p>
+
+        <h3>1. Components &amp; Turn Flow</h3>
+        <ul>
+          <li>There are <strong>14 colors (A–N)</strong>, with <strong>2 stones per color</strong> (28 stones total).</li>
+          <li><strong>Turn 1 (Opening):</strong> The first player places <strong>1 stone</strong> of any color on any empty square.</li>
+          <li><strong>All Subsequent Turns:</strong> Players alternate placing <strong>2 stones of different colors</strong> on empty squares, <em>or</em> calling <strong>"Impossible!"</strong> on the opponent's last placement.</li>
+        </ul>
+
+        <h3>2. Path Rules</h3>
+        <ul>
+          <li><strong>No Crossing or Overlap:</strong> Orthogonal paths connecting same-colored pairs may never cross, share a cell, or pass through another stone.</li>
+          <li><strong>Minimum 6 Cells:</strong> Every path must span at least <strong>6 cells</strong> (including both endpoint stones).</li>
+          <li><strong>Unpaired Colors:</strong> Even if only 1 stone of a color is currently on the board, it must still be able to connect to a valid empty square (as its future partner) with a ≥ 6-cell non-overlapping path.</li>
+        </ul>
+
+        <h3>3. Calling "Impossible!" &amp; Proof</h3>
+        <ul>
+          <li>If you believe the board can no longer be legally connected after your opponent's move, click <strong>Call "Impossible!"</strong>.</li>
+          <li>Your opponent (the defender) must draw a complete valid solution within the Proof Timer—connecting every placed pair and giving every unpaired stone a valid phantom partner path.</li>
+          <li><strong>Proof succeeds:</strong> Defender wins the round. <strong>Proof fails or concedes:</strong> Challenger wins the round.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="game.js"></script>
+</body>
+</html>
