@@ -546,16 +546,17 @@ body {
 }
 
 .cell.blocked {
-  background: #08090c;
-  border-color: rgba(255, 255, 255, 0.02);
+  background: #d8dee9;
+  border-color: rgba(255, 255, 255, 0.35);
   cursor: default;
   background-image: repeating-linear-gradient(
     -45deg,
-    #08090c,
-    #08090c 6px,
-    #0e1017 6px,
-    #0e1017 12px
+    rgba(255, 255, 255, 0.92),
+    rgba(255, 255, 255, 0.92) 6px,
+    rgba(203, 213, 225, 0.88) 6px,
+    rgba(203, 213, 225, 0.88) 12px
   );
+  box-shadow: inset 0 0 0 1.5px rgba(15, 23, 42, 0.45);
 }
 
 .cell.last-placed {
