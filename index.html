@@ -124,19 +124,19 @@
 
         <!-- Action Bar -->
         <div class="stage-actions">
-          <div class="action-group">
-            <button class="btn btn-gold" id="btn-new-game">New Match</button>
+          <div class="action-group action-group-turn">
+            <button class="btn btn-gold hidden" id="btn-confirm-turn" disabled>Confirm Placement</button>
+            <button class="btn btn-ghost" id="btn-undo-pending" disabled>↩ Cancel Turn</button>
             <button class="btn btn-ghost" id="btn-draft-toggle" title="Sketch private dashed links to visualize paths before placing">✏️ Draft</button>
             <button class="btn btn-ghost hidden" id="btn-draft-eye" title="Show/hide your draft links while placing">👁 Draft</button>
-            <button class="btn btn-ghost" id="btn-undo-pending" disabled>↩ Cancel Turn</button>
-            <button class="btn btn-gold hidden" id="btn-confirm-turn" disabled>Confirm Placement</button>
-          </div>
-          <div class="action-group">
             <button class="btn btn-danger" id="btn-call-impossible" disabled title="Challenge opponent's last placement — they must prove a valid non-crossing solution!">
               ⚡ Call "Impossible!"
             </button>
-            <button class="btn btn-ghost hidden" id="btn-next-round">Next Round →</button>
-            <button class="btn btn-ghost hidden" id="btn-rematch">Rematch</button>
+          </div>
+          <div class="action-group action-group-match">
+            <button class="btn btn-gold hidden" id="btn-next-round">Next Round →</button>
+            <button class="btn btn-gold hidden" id="btn-rematch">Rematch</button>
+            <button class="btn btn-ghost" id="btn-new-game">New Match</button>
           </div>
         </div>
 
